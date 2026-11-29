@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.net import FetchError, first_public, is_public_address
+from app.net import FetchError, first_public, is_public_address, same_address
 
 
 @pytest.mark.parametrize("addr", [
@@ -22,6 +22,12 @@ def test_public_addresses_are_allowed(addr):
 ])
 def test_inside_addresses_are_refused(addr):
     assert not is_public_address(addr)
+
+
+def test_a_mapped_peer_is_the_same_address():
+    assert same_address("8.8.8.8", "::ffff:8.8.8.8")
+    assert not same_address("8.8.8.8", "1.1.1.1")
+    assert not same_address("8.8.8.8", "not-an-ip")
 
 
 def test_first_public_skips_inside_addresses():
