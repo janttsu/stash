@@ -236,10 +236,19 @@ class Web:
                                                                "Accept-Language": "fi,en;q=0.8"})
 
     def allowed_ip(self, addr: str) -> bool:
-        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        from app.net import is_public_address
+        if is_public_address(addr):
+            return True
+        if not self.allow_private:
+            return False
+        try:
+            ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        except ValueError:
+            return False
+        # A private LAN is allowed only when asked. Loopback, link-local and reserved stay refused.
         if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
             return False
-        return self.allow_private or ip.is_global
+        return True
 
     def check_url(self, url: str) -> str:
         """Vets the address and returns the IP to connect to, so that the name cannot change its mind."""
