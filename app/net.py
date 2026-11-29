@@ -75,6 +75,21 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
     return None
 
 
+def _plain_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    ip = ipaddress.ip_address(value.split("%", 1)[0])
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def same_address(expected: str, actual: str) -> bool:
+    """True when both strings are the same IP, including an IPv4-mapped form."""
+    try:
+        return _plain_ip(expected) == _plain_ip(actual)
+    except ValueError:
+        return False
+
+
 def first_public(addresses: list[str]) -> str:
     """The first address a fetch may connect to, or an error when none is public."""
     for addr in addresses:
@@ -121,6 +136,11 @@ async def fetch(client: httpx.AsyncClient, url: str, *, method: str = "GET", max
             if user_agent:
                 headers["User-Agent"] = user_agent
             async with client.stream(method, target, headers=headers, extensions={"sni_hostname": host}) as r:
+                stream = r.extensions.get("network_stream")
+                peer = stream.get_extra_info("server_addr") if stream is not None else None
+                # The URL names the resolved address. If the stack connected elsewhere, stop.
+                if peer and not same_address(ip, str(peer[0])):
+                    raise FetchError("connected to a different address")
                 if r.status_code in REDIRECTS and r.headers.get("location"):
                     url = urljoin(url, r.headers["location"])
                     continue
