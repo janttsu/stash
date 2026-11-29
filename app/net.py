@@ -37,6 +37,52 @@ def make_client() -> httpx.AsyncClient:
     )
 
 
+def is_public_address(addr: str) -> bool:
+    """True when a connection to this address stays on the public internet.
+
+    Refuses loopback, private, link-local, multicast, unspecified and reserved
+    addresses. An IPv6 address that only carries an IPv4 (NAT64, IPv4-mapped,
+    IPv4-translated, 6to4, Teredo) is public only when that IPv4 is. Otherwise
+    ``64:ff9b::169.254.169.254`` looks global and names the link-local metadata
+    address, and a bookmark fetch would connect to it.
+    """
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = _embedded_ipv4(ip)
+        if embedded is not None and not is_public_address(str(embedded)):
+            return False
+    if ip.is_multicast or ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_reserved:
+        return False
+    return bool(ip.is_global)
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip.teredo is not None:
+        return ip.teredo[1]
+    n = int(ip)
+    if ip in ipaddress.IPv6Network("64:ff9b::/96") or ip in ipaddress.IPv6Network("64:ff9b:1::/48"):
+        return ipaddress.IPv4Address(n & 0xFFFFFFFF)
+    # IPv4-translated addresses (::ffff:0:0:0/96), not the IPv4-mapped form above.
+    if (n >> 64) == 0xFFFF and (n >> 48) & 0xFFFF == 0:
+        return ipaddress.IPv4Address(n & 0xFFFFFFFF)
+    return None
+
+
+def first_public(addresses: list[str]) -> str:
+    """The first address a fetch may connect to, or an error when none is public."""
+    for addr in addresses:
+        if is_public_address(addr):
+            return str(ipaddress.ip_address(addr.split("%", 1)[0]))
+    raise FetchError("address not allowed")
+
+
 async def resolve_public(host: str, port: int) -> str:
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -47,11 +93,8 @@ async def resolve_public(host: str, port: int) -> str:
     except UnicodeError as e:
         raise FetchError("bad hostname") from e
     # IPv4 first: the server may not have working IPv6 routing
-    for family, *_rest, sockaddr in sorted(infos, key=lambda i: i[0] != socket.AF_INET):
-        ip = ipaddress.ip_address(sockaddr[0])
-        if ip.is_global and not ip.is_multicast:
-            return str(ip)
-    raise FetchError("address not allowed")
+    ordered = [sockaddr[0] for *_rest, sockaddr in sorted(infos, key=lambda i: i[0] != socket.AF_INET)]
+    return first_public(ordered)
 
 
 async def fetch(client: httpx.AsyncClient, url: str, *, method: str = "GET", max_bytes: int = 0,

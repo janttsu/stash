@@ -98,6 +98,9 @@ def test_local_addresses_are_refused():
     assert "only http(s)" in w.fetch("file:///etc/passwd").error
     assert web(allow_private=True).fetch("http://intra.example/").error == ""
     assert not w.allowed_ip("169.254.169.254") and not w.allowed_ip("::1") and w.allowed_ip("93.184.216.34")
+    assert not w.allowed_ip("64:ff9b::169.254.169.254") and not w.allowed_ip("::ffff:0:a9fe:a9fe")
+    assert not web(allow_private=True).allowed_ip("127.0.0.1")
+    assert not web(allow_private=True).allowed_ip("64:ff9b::169.254.169.254")
 
 
 def test_check_many_and_cancel():

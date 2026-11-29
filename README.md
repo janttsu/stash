@@ -627,7 +627,7 @@ repository, the API, the MCP tools and the scripts are in English only.
 - The session cookie is `HttpOnly; Secure; SameSite=Lax`; every state-changing call of the web API needs the
   `X-Stash` header (CSRF).
 - The CSP allows only same-origin scripts and styles; bookmark addresses may be http(s), ftp, mailto and tel.
-- Requests made by the server resolve the target first and refuse internal network and localhost addresses.
+- Requests made by the server resolve the target first and refuse internal, localhost, reserved and NAT64 addresses (an IPv6 address is refused when the IPv4 it carries is not public). The connection uses that IP, so a later DNS answer cannot move it.
 - The bookmarklet and the extension pass page details in the URL's `#` part, which never reaches server logs;
   configure the reverse proxy to log without query strings and cookies.
 - API keys, the browsing history, open tabs, handovers and playlists belong to one account and are deleted
