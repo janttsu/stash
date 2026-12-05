@@ -361,7 +361,9 @@ export function linkCheck() {
   const script = `${location.origin}/dl/stash-linkcheck.py`;
   const python = '~/.local/share/stash-linkcheck/bin/python';
   const commands = [
-    'ollama pull gemma4:e4b-128k',
+    'ollama pull qwen4:35b-a3b',
+    "printf 'FROM qwen4:35b-a3b\\nPARAMETER num_ctx 65536\\n' > Modelfile.64k",
+    'ollama create qwen4:35b-a3b-64k -f Modelfile.64k',
     'python3 -m venv ~/.local/share/stash-linkcheck',
     '~/.local/share/stash-linkcheck/bin/pip install playwright',
     `curl -o ~/stash-linkcheck.py ${script}`,

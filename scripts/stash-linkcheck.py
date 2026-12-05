@@ -24,7 +24,9 @@ program, with "Allow changes" (a read-only key can check but not remove).
 Setup on Arch Linux (other distributions alike):
 
   sudo pacman -S --needed python chromium ollama        # or Ollama from ollama.com
-  ollama pull gemma4:e4b-128k                           # any model: --model
+  ollama pull qwen4:35b-a3b                             # needs Ollama 0.40.21 or newer
+  printf 'FROM qwen4:35b-a3b\nPARAMETER num_ctx 65536\n' > Modelfile.64k
+  ollama create qwen4:35b-a3b-64k -f Modelfile.64k      # the default model (64k context); any model: --model
   python -m venv ~/.local/share/stash-linkcheck
   ~/.local/share/stash-linkcheck/bin/pip install playwright
   ~/.local/share/stash-linkcheck/bin/python stash-linkcheck.py --setup
@@ -62,7 +64,7 @@ from pathlib import Path
 
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "stash" / "linkcheck.json"
 REPORT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "stash" / "linkcheck-report.json"
-MODEL = "gemma4:e4b-128k"
+MODEL = "qwen4:35b-a3b-64k"
 OLLAMA = "http://localhost:11435"
 USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/140.0.0.0 Safari/537.36")
@@ -498,6 +500,22 @@ def clean_tags(raw, have: list | None = None, language: str = "") -> list[str]:
     return out[:8]
 
 
+def chat(ollama: str, body: dict) -> str:
+    """The model's answer. A model that cannot think refuses "think"; then it is asked again without it."""
+    while True:
+        req = urllib.request.Request(ollama.rstrip("/") + "/api/chat", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                return json.loads(r.read())["message"]["content"]
+        except urllib.error.HTTPError as e:
+            e.text = e.read().decode(errors="replace")
+            if e.code == 400 and "think" in body and "think" in e.text.lower():
+                body.pop("think")
+                continue
+            raise
+
+
 def judge(args, bookmark: dict, seen: dict, vocabulary: list) -> dict:
     facts = {"bookmark_title": bookmark.get("title", ""), **{k: v for k, v in seen.items() if v not in ("", [], None)}}
     if args.tags:
@@ -507,24 +525,21 @@ def judge(args, bookmark: dict, seen: dict, vocabulary: list) -> dict:
             facts["tag_language"] = args.tag_language
     body = {
         "model": args.model, "stream": False, "format": VERDICT_SCHEMA,
-        "options": {"temperature": 0, "num_ctx": args.num_ctx},
+        "options": {"temperature": 0, "num_ctx": args.num_ctx}, "think": False,
         "messages": [{"role": "system", "content": SYSTEM},
                      {"role": "user", "content": json.dumps(facts, ensure_ascii=False, indent=1)}],
     }
-    req = urllib.request.Request(args.ollama.rstrip("/") + "/api/chat", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
     last = ""
     for _ in range(2):
         try:
-            with urllib.request.urlopen(req, timeout=600) as r:
-                last = json.loads(r.read())["message"]["content"]
+            last = chat(args.ollama, body)
             answer = json.loads(last)
             if answer.get("verdict") in ("exists", "gone", "unsure"):
                 return {"verdict": answer["verdict"], "reason": str(answer.get("reason", ""))[:200],
                         "tags": clean_tags(answer.get("tags"), bookmark.get("tags", []), args.tag_language)
                         if answer["verdict"] == "exists" else []}
         except urllib.error.HTTPError as e:
-            sys.exit(f"Ollama answered {e.code}: {e.read()[:300].decode(errors='replace')}")
+            sys.exit(f"Ollama answered {e.code}: {getattr(e, 'text', '')[:300]}")
         except urllib.error.URLError as e:
             sys.exit(f"Cannot reach Ollama at {args.ollama}: {e.reason}")
         except (ValueError, KeyError):
@@ -804,8 +819,8 @@ def main() -> None:
     m = p.add_argument_group("the model and the browser")
     m.add_argument("--model", default=MODEL, help=f"Ollama model (default {MODEL})")
     m.add_argument("--ollama", default=OLLAMA, help=f"Ollama address (default {OLLAMA})")
-    m.add_argument("--num-ctx", type=int, default=16384,
-                   help="context the model gets (default 16384; a page needs far less than 128k)")
+    m.add_argument("--num-ctx", type=int, default=65536,
+                   help="context the model gets (default 65536, as in the qwen4:35b-a3b-64k tag)")
     m.add_argument("--pages", type=int, default=4, help="pages open at once (default 4)")
     m.add_argument("--timeout", type=int, default=30, help="seconds for a page to load (default 30)")
     m.add_argument("--locale", default="en-US", help="browser language (default en-US)")

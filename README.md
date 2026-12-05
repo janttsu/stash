@@ -542,7 +542,7 @@ python3 ~/stash-history-sync.py --schedule    # sends every 6 hours (launchd / c
 The server's own link check sees only status codes. A video page that answers 200 but says "video unavailable",
 a page hidden behind a cookie or age wall, or a domain now selling something else needs a browser and someone to
 read the page. `scripts/stash-linkcheck.py` does that on your own computer with a local model in Ollama (default
-`gemma4:e4b-128k`; any model with `--model`):
+`qwen4:35b-a3b-64k`; any model with `--model`):
 
 1. It asks Stash over MCP for the bookmarks (all, or `--tag`, `--host`, `--text`, `--tab`, `--where`).
 2. Each page is opened in a headless Chromium, a few at a time. Cookie banners and age confirmations are
@@ -563,7 +563,9 @@ read the page. `scripts/stash-linkcheck.py` does that on your own computer with 
 
 ```sh
 sudo pacman -S --needed python chromium ollama      # Arch; Ollama also from ollama.com
-ollama pull gemma4:e4b-128k
+ollama pull qwen4:35b-a3b                         # Ollama 0.40.21 or newer
+printf 'FROM qwen4:35b-a3b\nPARAMETER num_ctx 65536\n' > Modelfile.64k
+ollama create qwen4:35b-a3b-64k -f Modelfile.64k  # the default model, 64k context
 python -m venv ~/.local/share/stash-linkcheck
 ~/.local/share/stash-linkcheck/bin/pip install playwright
 curl -o ~/stash-linkcheck.py https://stash.example.com/dl/stash-linkcheck.py
@@ -609,6 +611,7 @@ can check and list but not remove). The verdicts are saved in `~/.cache/stash/li
 .venv/bin/python tests/account.py  # e-mail addresses, password reset links (once, one hour), two-factor after a reset
 .venv/bin/python tests/maintenance.py  # the background upkeep of titles and icons
 .venv/bin/python tests/jobs.py     # scheduled tasks (duplicates, records, the warning) and restoring from the version history
+.venv/bin/python tests/linkcheck_model.py  # stash-linkcheck.py: the default model and context, thinking off (fake Ollama)
 .venv/bin/python -m pytest -q tests/mcp    # the MCP tools and /mcp end to end, open tabs, playlists and subscriptions (fake services), handovers (pip install pytest)
 node tests/ui.mjs                  # headless Chromium, its own server on port 8013, screenshots in data/tmp/
 node tools/check-i18n.mjs          # missing or broken Finnish and Swedish translations
