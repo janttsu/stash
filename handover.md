@@ -131,8 +131,9 @@ node --check static/js/<file>.js                 # no bundler, so at least a syn
   at once), run by the daily `spotify-push` job (`jobs.spotify_push`, `SPOTIFY_BATCH`=60 calls at `SPOTIFY_PACE`
   1 s, `scripts/systemd/stash-spotify-push.*` at 11:10) through the same stage order as YouTube
   (`jobs._account_push`: additions, then subscription changes, then removals and deletions). The body
-  of `DELETE /playlists/{id}/items` is sent as `{"uris": [...]}` like the additions; it has not been exercised
-  against the real service yet (the owner's published lists only add). `refresh_local` refuses Spotify lists.
+  of `DELETE /playlists/{id}/items` is `{"items": [{"uri": …}]}` (checked against the real service
+  2026-12-11): the `{"uris": [...]}` of the additions answers 400 "No uris provided". The fake in
+  `tests/mcp/test_playlists.py` refuses a bare uris list the same way. `refresh_local` refuses Spotify lists.
 - **Subscriptions** (`app/subscriptions.py`, `static/js/subscriptions.js`, 2026-10-27): uses Playlists'
   connections, HTTP client (`_api`, retries) and progress record (key `(uid, "<service>:subscriptions")`).
   Tested against fakes (`tests/mcp/test_subscriptions.py`), not yet against the real services. Spotify's

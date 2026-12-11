@@ -83,11 +83,14 @@ class Fake:
             if request.method == "GET":
                 return httpx.Response(200, json={"next": None, "total": len(p["tracks"]), "items": [
                     {"added_at": "2026-01-02T03:04:05Z", "item": tr(i)} for i in p["tracks"]]})
-            ids = [x.split(":")[-1] for x in body["uris"]]
-            if request.method == "DELETE":
+            if request.method == "DELETE":   # as Spotify: {"items": [{"uri": …}]}, a bare uris list is refused
+                if "items" not in body:
+                    return httpx.Response(400, json={"error": {"status": 400, "message": "No uris provided"}})
+                ids = [x["uri"].split(":")[-1] for x in body["items"]]
                 p["tracks"] = [t for t in p["tracks"] if t not in ids]
-            else:
-                p["tracks"] = ids if request.method == "PUT" else p["tracks"] + ids
+                return httpx.Response(200, json={"snapshot_id": "snap-new"})
+            ids = [x.split(":")[-1] for x in body["uris"]]
+            p["tracks"] = ids if request.method == "PUT" else p["tracks"] + ids
             return httpx.Response(200, json={"snapshot_id": "snap-new"})
         if request.method == "PUT":
             p.update({"name": body["name"], "description": body["description"], "public": body["public"]})
@@ -510,6 +513,13 @@ def test_publish_to_spotify_in_batches(api, stash, fake, monkeypatch):
     assert len(fake.spotify["pl3"]["tracks"]) == 250 and "pl1" not in fake.spotify
     names = by_name()
     assert "Chill" not in names and names["Moods"]["pending"] == 0 and not names["Moods"]["dirty"] and names["Moods"]["count"] == 250
+    # removals go out in the body Spotify reads: items of uris (a bare uris list answers 400 "No uris provided")
+    gone = [r["id"] for r in con.execute("SELECT id FROM playlist_items WHERE playlist_id=? ORDER BY position LIMIT 2", (pid,))]
+    playlists.edit(c, pid, [{"op": "remove", "ids": gone}])
+    con.commit()
+    r = jobs.spotify_push()
+    assert r["ok"] and "0 items still pending" in r["summary"], r
+    assert len(fake.spotify["pl3"]["tracks"]) == 248 and f"{0:022d}" not in fake.spotify["pl3"]["tracks"]
     con.close()
 
 
