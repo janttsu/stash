@@ -1104,8 +1104,9 @@ def _push_spotify_batch(c: Ctx, row, items, budget: int, track: bool, only: Opti
             for part in db.chunks(removed, 100):
                 if done["calls"] >= budget:
                     break
-                uris = [f"spotify:track:{r['item_id']}" for r in part]
-                _check("spotify", http.request("DELETE", f"{api}/playlists/{ext}/items", json={"uris": uris}))
+                # the removal body names items, not a list of uris: {"uris": [...]} answers 400 "No uris provided"
+                body = {"items": [{"uri": f"spotify:track:{r['item_id']}"} for r in part]}
+                _check("spotify", http.request("DELETE", f"{api}/playlists/{ext}/items", json=body))
                 done["calls"] += 1
                 with db.tx(con):
                     con.executemany("DELETE FROM playlist_items WHERE id=?", [(r["id"],) for r in part])
