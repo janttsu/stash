@@ -1749,10 +1749,10 @@ def download(name: str):
 # --- MCP: Stash for AI assistants (Claude Code, Qwen Code, Gemini CLI, …) at /mcp, with an API key --------------
 from starlette.routing import Route  # noqa: E402
 
-from .mcpserver.server import KeyGate, build_server  # noqa: E402
+from .mcpserver.server import KeyGate, build_server, http_app  # noqa: E402
 
-mcp_server = build_server(ORIGIN)
-app.router.routes.append(Route("/mcp", endpoint=KeyGate(mcp_server.streamable_http_app())))
+mcp_server = build_server()
+app.router.routes.append(Route("/mcp", endpoint=KeyGate(http_app(mcp_server, ORIGIN))))
 
 
 @app.get("/api/mcp")

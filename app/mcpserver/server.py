@@ -14,10 +14,11 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 import anyio
-from mcp.server.fastmcp import Context, FastMCP
-from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import Field
+from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -157,14 +158,19 @@ class KeyGate:
         await self.app(scope, receive, send)
 
 
-def build_server(origin: str) -> FastMCP:
+def http_app(mcp: MCPServer, origin: str) -> Starlette:
+    """The Streamable HTTP app for /mcp: stateless, JSON answers, only this Stash's own host and origin."""
     host = urlsplit(origin).netloc
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=[host, f"{host}:*", "127.0.0.1:*", "localhost:*", "testserver"],
         allowed_origins=[origin, "http://127.0.0.1:*", "http://localhost:*"])
-    mcp = FastMCP("stash", instructions=INSTRUCTIONS, stateless_http=True, json_response=True,
-                  streamable_http_path="/mcp", log_level="WARNING", transport_security=security)
+    return mcp.streamable_http_app(streamable_http_path="/mcp", stateless_http=True, json_response=True,
+                                   transport_security=security)
+
+
+def build_server() -> MCPServer:
+    mcp = MCPServer("stash", instructions=INSTRUCTIONS, log_level="WARNING")
 
     async def run(ctx: Context, name: str, *args, **kwargs) -> str:
         from .local import StashError
