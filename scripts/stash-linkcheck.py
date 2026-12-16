@@ -757,23 +757,50 @@ def apply_tags(stash: Stash, bookmarks: list[dict], checked: dict) -> None:
     print("Tags done. Undo: ask your assistant to undo the change, or Stash → Settings → recent changes.")
 
 
+def keep_answer(answer: str) -> set[int] | None:
+    """Ids named on a keep line, or None when the line is not a keep answer.
+
+    The prompt tells you to give the ids with k, so they belong on that same line:
+    `k 5127`, `k #5127`, `k5127` and `keep 12 40` are one answer. A bare `k` or `keep`
+    has no ids yet; the caller asks for them next. Anything else is not this answer.
+    """
+    text = answer.strip().lower()
+    if text in ("k", "keep"):
+        return set()
+    if re.match(r"k(?:eep)?(?:\s|#|\d)", text) is None:
+        return None
+    return {int(x) for x in re.findall(r"\d+", text)}
+
+
 def ask_and_delete(stash: Stash, gone: list[dict]) -> None:
     ids = [g["id"] for g in gone]
+    known = {g["id"] for g in gone}
     while True:
         answer = input(f"\nRemove these {len(ids)} bookmarks from Stash? They wait 30 days in the trash.\n"
-                       "  y = remove all   n = remove nothing   k = keep some (give their ids)\n> ").strip().lower()
+                       "  y = remove all   n = remove nothing   k 12 40 = keep those ids\n> ").strip().lower()
         if answer in ("n", "no", ""):
             print("Nothing removed.")
             return
-        if answer in ("k", "keep"):
-            keep = {int(x) for x in re.findall(r"\d+", input("Ids to keep (e.g. 12 40 133): "))}
-            ids = [i for i in ids if i not in keep]
-            print(f"Keeping {len(keep & {g['id'] for g in gone})}; {len(ids)} left to remove.")
-            if not ids:
-                return
-            continue
         if answer in ("y", "yes"):
             break
+        keep = keep_answer(answer)
+        if keep is None:
+            print("Type y, n, or k and the ids to keep. For example: k 5127")
+            continue
+        if not keep:
+            keep = {int(x) for x in re.findall(r"\d+", input("Ids to keep (e.g. 12 40 133): "))}
+        unknown = sorted(keep - known)
+        if unknown:
+            print("Not in this list: " + " ".join(f"#{i}" for i in unknown))
+        matched = keep & known
+        if not matched:
+            print("No listed id to keep. For example: k 5127")
+            continue
+        ids = [i for i in ids if i not in matched]
+        print(f"Keeping {len(matched)}; {len(ids)} left to remove.")
+        if not ids:
+            print("Nothing removed.")
+            return
     preview = stash.tool("preview_changes", ops=[{"op": "delete", "ids": ids}],
                          summary=f"stash-linkcheck: {len(ids)} bookmarks whose content is gone")
     pid = re.match(r"Preview (P\d+)", preview)
