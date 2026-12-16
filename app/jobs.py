@@ -10,7 +10,9 @@
   youtube-push  daily, after YouTube's quota reset: playlist additions first, then pending
                 subscribes and unsubscribes (subscribes before unsubscribes), and only after those are done
                 the video removals and the deletions of playlists marked for it. Katsottavaksi myöhemmin's
-                additions go first. At most PUSH_BATCH writes a run, each 50 of the day's 10 000 units
+                additions go first. At most PUSH_BATCH writes a run, each 50 of the day's 10 000 units.
+                A Testing refresh token dies after 7 days: ntfy topic stash-jobs hears once the day
+                before, once when a job actually gets "expired or revoked", and once when it works again.
 
     .venv/bin/python -m app.cli job media-sync
     .venv/bin/python -m app.cli job duplicates
@@ -25,6 +27,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import sys
 import time
 import traceback
 from pathlib import Path
@@ -47,6 +52,9 @@ PLAYLIST_BATCH = 40          # playlists whose songs are read per account and se
 ACTIVITY_BATCH = 200         # YouTube channels whose newest upload is looked up per account in one run (1 quota unit each)
 ACTIVITY_EVERY = 24 * 3600   # a channel is looked up again after this
 PAUSE_BETWEEN = 5            # seconds between accounts and services, to spread the requests
+YOUTUBE_TOKEN_LIFE = 7 * 86400   # Google OAuth Testing refresh tokens die 7 days after consent
+YOUTUBE_TOKEN_WARN = 6 * 86400   # one ntfy the day before, so the morning push is not the first sign
+_TOKEN_DEAD = re.compile(r"expired or revoked|invalid_grant", re.I)
 
 
 def _is_job_failure(code: str) -> bool:
@@ -55,6 +63,82 @@ def _is_job_failure(code: str) -> bool:
     if code.startswith("rate_limited"):
         return False
     return "Active premium subscription required for the owner of the app" not in code
+
+
+def _send_ntfy(title: str, message: str, priority: int = 4, tags: str = "warning") -> bool:
+    """Publish on the local ntfy. True when the post was accepted, or when STASH_NTFY=off (the test
+    suite) skips it on purpose. False when the binary is missing or ntfy refuses the post: the caller
+    then leaves the alert unsent so the next run tries again. A refused post does not fail the job."""
+    if os.environ.get("STASH_NTFY") == "off":
+        return True
+    binary = os.environ.get("STASH_NTFY_SEND") or str(Path.home() / "bin" / "ntfy-send")
+    if not Path(binary).is_file():
+        print(f"ntfy: {binary} is missing; not sent: {title}", file=sys.stderr)
+        return False
+    try:
+        result = subprocess.run([binary, "stash-jobs", title, message, str(priority), tags],
+                                check=False, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"ntfy: {e}", file=sys.stderr)
+        return False
+    if result.returncode != 0:
+        print(f"ntfy: {binary} exited {result.returncode}; not sent: {title}", file=sys.stderr)
+        return False
+    return True
+
+
+def _notify(send, title: str, message: str, priority: int, tags: str) -> bool:
+    """False only when the sender reports that ntfy did not accept the post. An older sender that
+    returns nothing still counts as sent."""
+    return send(title, message, priority, tags) is not False
+
+
+def youtube_auth_alert(con, summary: str, *, saw_youtube: bool, send=_send_ntfy) -> str | None:
+    """One ntfy when the YouTube refresh token is dead, one the day before its 7 days run out, and one
+    when a later YouTube read or push succeeds. Repeating the same state sends nothing. A failed post
+    leaves the state unchanged so the next YouTube run tries again. saw_youtube is true only when this
+    run talked to YouTube without a dead token, so a Spotify-only success cannot clear the alert.
+    Returns the action taken: dead, soon, recovered, or None."""
+    state = db.get_config(con, "alert:youtube-token", "") or ""
+    if _TOKEN_DEAD.search(summary):
+        if state == "dead":
+            return None
+        if not _notify(send, "Stash: YouTube-avain vanhentunut",
+                       "YouTube hylkäsi avaimen (expired or revoked). Yhdistä uudelleen: "
+                       "https://stash.example.com/#/playlists — YouTube, Yhdistä uudelleen. "
+                       "Lähetykset ja medialuku ovat seis kunnes niin tehdään.",
+                       4, "warning"):
+            return None
+        db.set_config(con, "alert:youtube-token", "dead")
+        return "dead"
+    if not saw_youtube:
+        return None
+    recovered = False
+    if state == "dead":
+        if not _notify(send, "Stash: YouTube-avain toimii taas",
+                       "YouTube-yhteys onnistui. Lähetykset ja medialuku jatkuvat.",
+                       3, "white_check_mark"):
+            return None
+        db.set_config(con, "alert:youtube-token", "")
+        state = ""
+        recovered = True
+    granted = int(db.get_config(con, "youtube_token_at", "0") or 0)
+    if not recovered and granted and state != "soon" and db.now() - granted >= YOUTUBE_TOKEN_WARN:
+        dies = time.strftime("%Y-%m-%d %H:%M", time.localtime(granted + YOUTUBE_TOKEN_LIFE))
+        if not _notify(send, "Stash: YouTube-avain vanhenee pian",
+                       f"Testitilan avain vanhenee noin {dies}. Yhdistä uudelleen Stashin soittolistoissa "
+                       "(YouTube, Yhdistä uudelleen) ennen sitä, niin aamun lähetys ei jää väliin.",
+                       4, "warning"):
+            return None
+        db.set_config(con, "alert:youtube-token", "soon")
+        return "soon"
+    return "recovered" if recovered else None
+
+
+def _saw_youtube(lines: list[str]) -> bool:
+    """True when this run has a YouTube line and none of them is a dead refresh token."""
+    yt = [ln for ln in lines if "/youtube" in ln]
+    return bool(yt) and not any(_TOKEN_DEAD.search(ln) for ln in yt)
 
 
 def record(con, name: str, ok: bool, summary: str) -> None:
@@ -137,6 +221,7 @@ def media_sync() -> dict:
                     lines.append(f"{who} {label}: {getattr(e, 'detail', e)}")
         summary = "; ".join(lines) or "no music service connected"
         record(con, "media-sync", failures == 0, summary)
+        youtube_auth_alert(con, summary, saw_youtube=_saw_youtube(lines))
         return {"ok": failures == 0, "summary": summary}
     except Exception:
         record(con, "media-sync", False, traceback.format_exc()[-1500:])
@@ -240,6 +325,7 @@ def youtube_push() -> dict:
                 lines.append(f"{who}: {getattr(e, 'detail', e)}")
         summary = "; ".join(lines) or "YouTube not connected"
         record(con, "youtube-push", failures == 0, summary)
+        youtube_auth_alert(con, summary, saw_youtube=_saw_youtube(lines))
         return {"ok": failures == 0, "summary": summary}
     except Exception:
         record(con, "youtube-push", False, traceback.format_exc()[-1500:])

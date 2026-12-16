@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 os.environ["STASH_DATA"] = tempfile.mkdtemp(prefix="stash-test-")
 os.environ["STASH_MAINTENANCE"] = "off"
 os.environ["STASH_INSECURE_COOKIE"] = "1"
+os.environ["STASH_NTFY"] = "off"
 sys.path.insert(0, str(ROOT))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -59,6 +60,36 @@ def main():
         register(other, "bob")
         con = db.connect()
         alice, bob = (con.execute("SELECT id FROM users WHERE username=?", (n,)).fetchone()[0] for n in ("alice", "bob"))
+
+        sent = []
+
+        def fake_ntfy(title, message, priority=4, tags="warning"):
+            sent.append((title, priority, tags))
+
+        now = int(time.time())
+        db.set_config(con, "youtube_token_at", str(now - jobs.YOUTUBE_TOKEN_WARN - 10))
+        assert jobs.youtube_auth_alert(con, "alice/youtube playlists: 1/1", saw_youtube=True, send=fake_ntfy) == "soon"
+        assert jobs.youtube_auth_alert(con, "alice/youtube playlists: 1/1", saw_youtube=True, send=fake_ntfy) is None
+        dead = "alice/youtube: youtube_error: 400 Token has been expired or revoked."
+        assert jobs.youtube_auth_alert(con, dead, saw_youtube=False, send=fake_ntfy) == "dead"
+        assert jobs.youtube_auth_alert(con, dead, saw_youtube=False, send=fake_ntfy) is None
+        assert jobs.youtube_auth_alert(con, "alice/spotify playlists: 1/1", saw_youtube=False, send=fake_ntfy) is None
+        assert jobs.youtube_auth_alert(con, "alice/youtube: 160 writes", saw_youtube=True, send=fake_ntfy) == "recovered"
+        assert db.get_config(con, "alert:youtube-token") == ""
+        assert [s[0] for s in sent] == [
+            "Stash: YouTube-avain vanhenee pian",
+            "Stash: YouTube-avain vanhentunut",
+            "Stash: YouTube-avain toimii taas",
+        ]
+        # a refused post is not remembered, so the next run tries the same warning again
+        db.set_config(con, "alert:youtube-token", "")
+        db.set_config(con, "youtube_token_at", str(now - jobs.YOUTUBE_TOKEN_WARN - 10))
+        assert jobs.youtube_auth_alert(con, "alice/youtube playlists: 1/1", saw_youtube=True,
+                                       send=lambda *a, **k: False) is None
+        assert db.get_config(con, "alert:youtube-token") == ""
+        assert jobs.youtube_auth_alert(con, dead, saw_youtube=False, send=lambda *a, **k: False) is None
+        assert db.get_config(con, "alert:youtube-token") == ""
+        db.set_config(con, "youtube_token_at", "0")
 
         # --- duplicates: the later copies get the tag, never the oldest; http/https count as the same ---------
         add(web, "https://example.com/a")

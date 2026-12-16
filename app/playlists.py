@@ -251,6 +251,10 @@ def finish_connect(c: Ctx, service: str, code: str, state: str) -> dict:
     with db.tx(c.con):
         c.con.execute("UPDATE playlist_accounts SET access_token=?, refresh_token=?, expires_at=?, oauth_state=''"
                       " WHERE id=?", (access, refresh or acc["refresh_token"], expires, acc["id"]))
+        if service == "youtube" and refresh:
+            # Testing refresh tokens last 7 days from this consent, not from later access-token refreshes.
+            db.set_config(c.con, "youtube_token_at", str(db.now()))
+            db.set_config(c.con, "alert:youtube-token", "")
     profile = _profile(c, service)
     with db.tx(c.con):
         c.con.execute("UPDATE playlist_accounts SET external_id=?, display_name=? WHERE id=?",
@@ -270,10 +274,14 @@ def _access_token(c: Ctx, service: str) -> str:
     access = tokens.get("access_token", "")
     if not access:
         raise err(502, f"{service}_error: token refresh failed")
+    refreshed = tokens.get("refresh_token") or ""
     with db.tx(c.con):
         c.con.execute("UPDATE playlist_accounts SET access_token=?, refresh_token=?, expires_at=? WHERE id=?",
-                      (access, tokens.get("refresh_token") or acc["refresh_token"],
+                      (access, refreshed or acc["refresh_token"],
                        db.now() + int(tokens.get("expires_in", 3600)), acc["id"]))
+        if service == "youtube" and refreshed and refreshed != acc["refresh_token"]:
+            db.set_config(c.con, "youtube_token_at", str(db.now()))
+            db.set_config(c.con, "alert:youtube-token", "")
     return access
 
 
@@ -1196,6 +1204,21 @@ def adopt(c: Ctx, local_id: int, into_id: int) -> dict:
     return {"id": into_id, "name": new["name"], "kept": len(kept) - added, "removed": removed, "added": added}
 
 
+def _collapse_emptied(con, uid: int, service: str) -> None:
+    """A playlist that would be left with no videos is deleted in one call. Marking it deleting drops its
+    per-video removals out of the write queue; the delete stage sends that one call once nothing else is
+    pending. A playlist that still keeps a video, or still has an addition waiting, stays on the item path."""
+    rows = con.execute(
+        "SELECT p.id FROM playlists p WHERE p.user_id=? AND p.service=? AND p.deleting=0 AND p.local=0"
+        " AND p.gone=0 AND p.editable=1"
+        " AND EXISTS (SELECT 1 FROM playlist_items i WHERE i.playlist_id=p.id AND i.state='removed')"
+        " AND NOT EXISTS (SELECT 1 FROM playlist_items i WHERE i.playlist_id=p.id AND i.state<>'removed')",
+        (uid, service)).fetchall()
+    if rows:
+        with db.tx(con):
+            con.executemany("UPDATE playlists SET deleting=1 WHERE id=?", [(r["id"],) for r in rows])
+
+
 def push_batch(c: Ctx, budget: int, service: str = "youtube",
                stages: tuple[str, ...] = ("added", "removed", "delete")) -> dict:
     """The scheduled youtube-push and spotify-push: the pending changes of every playlist of the service,
@@ -1204,11 +1227,13 @@ def push_batch(c: Ctx, budget: int, service: str = "youtube",
     any removal. On YouTube, Katsottavaksi myöhemmin takes the additions first and keeps them until its
     pending additions are done; then the playlist with the newest video still waiting to be added. Removals
     start only when no addition is left, in that same playlist order, oldest video first inside a list. What
-    a finished playlist leaves goes to the next. Deletions of whole playlists, when nothing else is pending,
-    start from the newest list. `stages` limits the run to "added", "removed" and "delete", so the scheduled
-    task can bring subscriptions up to date before any removal."""
+    a finished playlist leaves goes to the next. A playlist with nothing left to keep is deleted in one call
+    instead of one call per video. Deletions of whole playlists, when nothing else is pending, start from
+    the newest list. `stages` limits the run to "added", "removed" and "delete", so the scheduled task can
+    bring subscriptions up to date before any removal."""
     con = c.con
     service = _service(service)
+    _collapse_emptied(con, c.uid, service)
     out = {"writes": 0, "pushed": [], "completed": [], "deleted": [], "failed": [], "remaining": 0}
 
     def ordered():

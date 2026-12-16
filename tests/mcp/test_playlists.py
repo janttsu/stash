@@ -345,6 +345,30 @@ def test_delete_marked_playlists_at_push_or_sync(api, stash, fake):
     assert not err and "kept" in text and not by_name()["Old"]["deleting"]
 
 
+def test_an_emptied_playlist_is_deleted_in_one_call(api, stash, fake, monkeypatch):
+    """Removing every video deletes the playlist once. A playlist that still keeps a video is edited per video."""
+    from app import jobs
+
+    web = stash["web"]
+    connect(stash, "youtube")
+    web.post("/api/playlists/accounts/youtube/sync")
+    live = next(p for p in web.get("/api/playlists").json()["playlists"] if p["name"] == "Live")
+    items = web.get(f"/api/playlists/lists/{live['id']}").json()["items"]
+    web.post(f"/api/playlists/lists/{live['id']}/edit", json={"ops": [{"op": "remove", "ids": [items[0]["id"], items[1]["id"]]}]})
+    fake.calls.clear()
+    jobs.youtube_push()
+    assert fake.calls.count("DELETE www.googleapis.com/youtube/v3/playlistItems") == 2
+    assert "DELETE www.googleapis.com/youtube/v3/playlists" not in fake.calls and "PL1" in fake.youtube
+    last = web.get(f"/api/playlists/lists/{live['id']}").json()["items"]
+    assert len(last) == 1
+    web.post(f"/api/playlists/lists/{live['id']}/edit", json={"ops": [{"op": "remove", "ids": [last[0]["id"]]}]})
+    fake.calls.clear()
+    r = jobs.youtube_push()
+    assert "1 playlists deleted" in r["summary"], r
+    assert fake.calls.count("DELETE www.googleapis.com/youtube/v3/playlists") == 1
+    assert "DELETE www.googleapis.com/youtube/v3/playlistItems" not in fake.calls and "PL1" not in fake.youtube
+
+
 def test_publish_in_daily_batches_within_quota(api, stash, fake, monkeypatch):
     """A Stash-only playlist published to YouTube is created at once and its videos sent in daily batches; a
     spent quota pauses the rest until the reset; an old playlist can be adopted with a diff instead; a
