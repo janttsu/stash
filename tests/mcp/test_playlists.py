@@ -148,6 +148,8 @@ class Fake:
                                             "videoOwnerChannelTitle": "Chan", "publishedAt": "2026-01-01T00:00:00Z",
                                             "resourceId": {"videoId": vid}, "position": i}} for i, (rid, vid) in enumerate(p["items"])]})
             if request.method == "DELETE":
+                if not any(x[0] == q["id"] for p in self.youtube.values() for x in p["items"]):
+                    return httpx.Response(404, json={"error": {"code": 404, "message": "Playlist item not found."}})
                 for p in self.youtube.values():
                     p["items"] = [x for x in p["items"] if x[0] != q["id"]]
                 return httpx.Response(204)
@@ -303,6 +305,35 @@ def test_push_youtube_as_a_diff(api, stash, fake):
     assert r["pushed"]["removed"] == 1 and r["pushed"]["added"] == 1 and r["pushed"]["calls"] <= 5, "a diff, not a rewrite"
     d = web.get(f"/api/playlists/lists/{pid}").json()
     assert not d["playlist"]["dirty"] and [x["title"] for x in d["items"]] == ["Video 03", "Video 09", "Video 01"]
+
+
+def _remove_one_that_youtube_already_dropped(stash, fake):
+    web = stash["web"]
+    connect(stash, "youtube")
+    web.post("/api/playlists/accounts/youtube/sync")
+    pid = next(p["id"] for p in web.get("/api/playlists").json()["playlists"] if p["name"] == "Live")
+    a, b, c = (x["id"] for x in web.get(f"/api/playlists/lists/{pid}").json()["items"])
+    web.post(f"/api/playlists/lists/{pid}/edit", json={"ops": [{"op": "remove", "ids": [b]}]})
+    fake.youtube["PL1"]["items"].pop(1)   # the same video was removed on YouTube meanwhile
+    return web, pid
+
+
+def test_push_youtube_item_already_gone(api, stash, fake):
+    web, pid = _remove_one_that_youtube_already_dropped(stash, fake)
+    r = web.post(f"/api/playlists/lists/{pid}/push")
+    assert r.status_code == 200, r.text
+    d = web.get(f"/api/playlists/lists/{pid}").json()
+    assert not d["playlist"]["dirty"] and [x["title"] for x in d["items"]] == ["Video 01", "Video 03"]
+
+
+def test_daily_push_youtube_item_already_gone(api, stash, fake):
+    from app import jobs
+
+    web, pid = _remove_one_that_youtube_already_dropped(stash, fake)
+    r = jobs.youtube_push()
+    assert r["ok"] and "0 items still pending" in r["summary"], r
+    d = web.get(f"/api/playlists/lists/{pid}").json()
+    assert not d["playlist"]["dirty"] and [x["title"] for x in d["items"]] == ["Video 01", "Video 03"]
 
 
 def test_delete_marked_playlists_at_push_or_sync(api, stash, fake):

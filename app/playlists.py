@@ -188,6 +188,17 @@ def _check(service: str, r: httpx.Response) -> dict:
     return r.json()
 
 
+def _youtube_item_call(http, method: str, api: str, **kw) -> Optional[dict]:
+    """A DELETE or PUT on one playlist item. None when YouTube no longer has the item (404: removed on YouTube
+    itself, or the video was taken down), so there is nothing left to do and the push goes on."""
+    try:
+        return _check("youtube", http.request(method, f"{api}/playlistItems", **kw))
+    except ServiceError as e:
+        if e.status != 404:
+            raise
+        return None
+
+
 def redirect_uri(service: str) -> str:
     return f"{ORIGIN}/api/playlists/accounts/{service}/callback"
 
@@ -949,7 +960,7 @@ def push(c: Ctx, playlist_id: int, *, track: bool = True, budget: Optional[int] 
             remote_of = {r["remote_id"]: r for r in items if r["remote_id"]}
             for r in items:
                 if r["state"] == "removed" and r["remote_id"]:
-                    _check(service, http.delete(f"{api}/playlistItems", params={"id": r["remote_id"]}))
+                    _youtube_item_call(http, "DELETE", api, params={"id": r["remote_id"]})
                     changes["calls"] += 1
                     current.remove(r["remote_id"])
             new_ids: dict[int, str] = {}
@@ -968,10 +979,14 @@ def push(c: Ctx, playlist_id: int, *, track: bool = True, budget: Optional[int] 
                 r = remote_of.get(rid) or next((x for x in desired if new_ids.get(x["id"]) == rid), None)
                 if r is None:
                     continue
-                _check(service, http.put(f"{api}/playlistItems", params={"part": "snippet"}, json={
+                moved = _youtube_item_call(http, "PUT", api, params={"part": "snippet"}, json={
                     "id": rid, "snippet": {"playlistId": row["external_id"], "position": i,
-                                           "resourceId": {"kind": "youtube#video", "videoId": r["item_id"]}}}))
+                                           "resourceId": {"kind": "youtube#video", "videoId": r["item_id"]}}})
                 changes["calls"] += 1
+                if moved is None:      # gone from YouTube: the fetch after the push drops it from Stash too
+                    if rid in current:
+                        current.remove(rid)
+                    continue
                 changes["moved"] = changes.get("moved", 0) + 1
                 current.remove(rid)
                 current.insert(i, rid)
@@ -1064,7 +1079,7 @@ def _push_youtube_batch(c: Ctx, row, items, budget: int, track: bool, only: Opti
                 if r["remote_id"] and done["calls"] >= budget:
                     break
                 if r["remote_id"]:
-                    _check("youtube", http.delete(f"{api}/playlistItems", params={"id": r["remote_id"]}))
+                    _youtube_item_call(http, "DELETE", api, params={"id": r["remote_id"]})
                     done["calls"] += 1
                 with db.tx(con):
                     con.execute("DELETE FROM playlist_items WHERE id=?", (r["id"],))
