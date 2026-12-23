@@ -17,6 +17,7 @@ records are needed.
 from __future__ import annotations
 
 import base64
+import email.policy
 import email.utils
 import logging
 import os
@@ -119,7 +120,9 @@ def _send_direct(msg: EmailMessage, to: str) -> None:
         mxs = sorted((r.preference, str(r.exchange).rstrip(".")) for r in dns.resolver.resolve(domain, "MX"))
     except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
         mxs = [(0, domain)]
-    raw = _dkim_sign(msg.as_bytes())
+    # smtplib sends bytes as they are, so the line endings must already be CRLF here. With bare LF
+    # some servers take the whole message for headers and show an empty body.
+    raw = _dkim_sign(msg.as_bytes(policy=email.policy.SMTP))
     last: Exception | None = None
     ctx = ssl.create_default_context()
     for _, host in mxs:
