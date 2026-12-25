@@ -311,6 +311,8 @@ A key's sets and previews are kept in memory for an hour after its last use, so 
 
 ### Open tabs
 
+![Open tabs: lists sent from two devices, each tab with Save, Done and Drop](docs/screenshots/open-tabs.png)
+
 A browser with two hundred open tabs is hard to close: some of them are things left unfinished. **Open tabs**
 in the top bar keeps them. Send them with the extension (its toolbar button's menu → *Send all open tabs to
 Stash*, every window at once) or paste their addresses (Open tabs → *Paste a list…*; without the extension,
@@ -336,6 +338,8 @@ The lists are kept apart from bookmarks: a list can be deleted without touching 
 only the bookmarks made from it take part in previews, undo and the trash.
 
 ### Playlists
+
+![Playlists: a Spotify playlist with two added songs waiting to be pushed](docs/screenshots/playlists.png)
 
 **Playlists** in the top bar holds your Spotify and YouTube playlists as a copy in Stash's database. You edit
 the copy (add by link, remove, drag to reorder, rename; or ask the assistant: "move every live recording from
@@ -425,6 +429,8 @@ playlist of your own on Spotify first. Stash uses Spotify's current calls (`/pla
 | `playlist_create` | a new empty playlist on the service |
 
 ### Subscriptions
+
+![Subscriptions: YouTube channels grouped by tag, with notes and the latest upload](docs/screenshots/subscriptions.png)
 
 **Subscriptions** in the top bar uses the same connections as Playlists. For YouTube it holds your channel
 subscriptions; for Spotify the artists you follow and the playlists you follow (those someone else owns).
