@@ -11,7 +11,7 @@
                 subscribes and unsubscribes (subscribes before unsubscribes), and only after those are done
                 the video removals and the deletions of playlists marked for it. Katsottavaksi myöhemmin's
                 additions go first. At most PUSH_BATCH writes a run, each 50 of the day's 10 000 units.
-                A Testing refresh token dies after 7 days: ntfy topic stash-jobs hears once the day
+                A Testing refresh token dies after 7 days: ntfy topic STASH_NTFY_TOPIC hears once the day
                 before, once when a job actually gets "expired or revoked", and once when it works again.
 
     .venv/bin/python -m app.cli job media-sync
@@ -75,8 +75,9 @@ def _send_ntfy(title: str, message: str, priority: int = 4, tags: str = "warning
     if not Path(binary).is_file():
         print(f"ntfy: {binary} is missing; not sent: {title}", file=sys.stderr)
         return False
+    topic = os.environ.get("STASH_NTFY_TOPIC", "").strip() or "stash-jobs"
     try:
-        result = subprocess.run([binary, "stash-jobs", title, message, str(priority), tags],
+        result = subprocess.run([binary, topic, title, message, str(priority), tags],
                                 check=False, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"ntfy: {e}", file=sys.stderr)
@@ -103,9 +104,10 @@ def youtube_auth_alert(con, summary: str, *, saw_youtube: bool, send=_send_ntfy)
     if _TOKEN_DEAD.search(summary):
         if state == "dead":
             return None
+        origin = os.environ.get("STASH_ORIGIN", "http://localhost:8003").rstrip("/")
         if not _notify(send, "Stash: YouTube-avain vanhentunut",
                        "YouTube hylkäsi avaimen (expired or revoked). Yhdistä uudelleen: "
-                       "https://stash.example.com/#/playlists — YouTube, Yhdistä uudelleen. "
+                       f"{origin}/#/playlists — YouTube, Yhdistä uudelleen. "
                        "Lähetykset ja medialuku ovat seis kunnes niin tehdään.",
                        4, "warning"):
             return None

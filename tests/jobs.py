@@ -61,10 +61,11 @@ def main():
         con = db.connect()
         alice, bob = (con.execute("SELECT id FROM users WHERE username=?", (n,)).fetchone()[0] for n in ("alice", "bob"))
 
-        sent = []
+        sent, messages = [], []
 
         def fake_ntfy(title, message, priority=4, tags="warning"):
             sent.append((title, priority, tags))
+            messages.append(message)
 
         now = int(time.time())
         db.set_config(con, "youtube_token_at", str(now - jobs.YOUTUBE_TOKEN_WARN - 10))
@@ -81,6 +82,7 @@ def main():
             "Stash: YouTube-avain vanhentunut",
             "Stash: YouTube-avain toimii taas",
         ]
+        assert os.environ.get("STASH_ORIGIN", "http://localhost:8003") + "/#/playlists" in messages[1]
         # a refused post is not remembered, so the next run tries the same warning again
         db.set_config(con, "alert:youtube-token", "")
         db.set_config(con, "youtube_token_at", str(now - jobs.YOUTUBE_TOKEN_WARN - 10))

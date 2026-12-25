@@ -131,7 +131,8 @@ the server configuration instead (for example in the systemd unit), set `STASH_R
 While the variable is set, the setting in Settings → Users and registration is shown but cannot be changed.
 
 Environment variables: `STASH_ORIGIN` (public address), `STASH_DATA` (data directory, default `./data`),
-`STASH_REGISTRATION` (see above), `STASH_MAINTENANCE` (`off` turns the background upkeep off; see below).
+`STASH_REGISTRATION` (see above), `STASH_MAINTENANCE` (`off` turns the background upkeep off; see below),
+`STASH_NTFY_TOPIC` (ntfy topic for the YouTube token alerts, default `stash-jobs`).
 
 ## Browser extension
 
